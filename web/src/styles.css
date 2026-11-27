@@ -206,3 +206,73 @@ body {
   padding: 0.45rem 0.65rem;
   font-size: 0.8rem;
 }
+
+.detector-block {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.detector-block h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.detector-idle {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.detector-stats {
+  grid-template-columns: repeat(3, 1fr);
+  margin-bottom: 0.5rem;
+}
+
+.detector-scroll {
+  max-height: 200px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.detector-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, monospace;
+  font-size: 0.68rem;
+}
+
+.detector-table th,
+.detector-table td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.detector-table th {
+  position: sticky;
+  top: 0;
+  background: #1a2332;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.detector-table tr.match-ok td {
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.detector-table tr.match-bad td {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.detector-table tr.match-warn td {
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.bits {
+  letter-spacing: 0.04em;
+  word-break: break-all;
+}

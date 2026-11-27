@@ -30,6 +30,12 @@ from diagnostics import (
     log_session,
     next_utterance_session,
 )
+from detector import (
+    detect_watermarked_block,
+    embedded_message_bits,
+    release_detection_slot,
+    try_acquire_detection_slot,
+)
 from telemetry import telemetry_hub
 
 _DUMP_WAV = os.environ.get("AUDIOSEAL_DUMP_WAV", "").strip().lower() in (
@@ -351,6 +357,68 @@ class AudioSealWatermarkProcessor(FrameProcessor):
             raw_residual=raw_residual if seal_on else None,
             compute_ms=compute_ms,
         )
+        self._schedule_detector(
+            audio=out,
+            sample_rate=sample_rate,
+            session_id=self._session_id,
+            block_idx=block_idx,
+            seal_on=seal_on,
+        )
+
+    def _schedule_detector(
+        self,
+        *,
+        audio: np.ndarray,
+        sample_rate: int,
+        session_id: int,
+        block_idx: int,
+        seal_on: bool,
+    ) -> None:
+        if not self._telemetry_active() or not self._call_id:
+            return
+        if audio.size == 0:
+            return
+        if not try_acquire_detection_slot():
+            return
+        call_id = self._call_id
+        settings = self._settings
+        generator = self._generator if seal_on else None
+        chunk = audio.astype(np.float32, copy=True)
+
+        async def _run() -> None:
+            try:
+                prob, bits, detect_ms = await asyncio.to_thread(
+                    detect_watermarked_block,
+                    chunk,
+                    sample_rate=sample_rate,
+                    model_card=settings.detector_model_card,
+                    device=settings.device,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "AudioSeal detection failed call_id={} block={}: {}",
+                    call_id,
+                    block_idx,
+                    exc,
+                )
+                return
+            finally:
+                release_detection_slot()
+
+            embedded = embedded_message_bits(generator) if seal_on else None
+            await telemetry_hub.publish_detection(
+                call_id=call_id,
+                session_id=session_id,
+                block_idx=block_idx,
+                sample_rate=sample_rate,
+                watermarking_enabled=seal_on,
+                detect_prob=prob,
+                message_bits=bits,
+                embedded_bits=embedded,
+                detect_ms=detect_ms,
+            )
+
+        self._submit_coro(_run())
 
     def _log_measurement_chunks_passthrough(
         self,

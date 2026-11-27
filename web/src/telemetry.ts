@@ -39,11 +39,32 @@ export type AudioSealTelemetryToggle = {
   ts: number;
 };
 
+export type AudioSealTelemetryDetection = {
+  type: "detection";
+  call_id: string;
+  session_id: number;
+  block_idx: number;
+  sample_rate: number;
+  watermarking_enabled: boolean;
+  detect_prob: number;
+  message_bits: number[];
+  embedded_bits: number[] | null;
+  message_match: boolean | null;
+  detect_ms: number;
+  t_ms: number;
+  ts: number;
+};
+
 export type AudioSealTelemetryMessage =
   | AudioSealTelemetryBlock
   | AudioSealTelemetryStreamBegin
   | AudioSealTelemetryHello
-  | AudioSealTelemetryToggle;
+  | AudioSealTelemetryToggle
+  | AudioSealTelemetryDetection;
+
+export function formatBits(bits: number[]): string {
+  return bits.map((b) => (b ? "1" : "0")).join("");
+}
 
 export function audiosealTelemetryWsUrl(callId: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";

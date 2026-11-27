@@ -4,9 +4,13 @@ import {
   audiosealTelemetryWsUrl,
   postAudioSealNote,
   setAudioSealEnabled,
+  formatBits,
   type AudioSealTelemetryBlock,
+  type AudioSealTelemetryDetection,
   type AudioSealTelemetryMessage,
 } from "./telemetry";
+
+const MAX_DETECTION_ROWS = 40;
 
 const MAX_COLUMNS = 240;
 const RATIO_DB_MIN = -50;
@@ -219,6 +223,9 @@ export function AudioSealPanel({ callId, live }: Props) {
   const [startStats, setStartStats] = useState<ReturnType<typeof startWindowStats>>(null);
   const [noteText, setNoteText] = useState("");
   const [lastNoteMs, setLastNoteMs] = useState<number | null>(null);
+  const [detections, setDetections] = useState<AudioSealTelemetryDetection[]>([]);
+  const [lastDetectMs, setLastDetectMs] = useState(0);
+  const [embeddedMsg, setEmbeddedMsg] = useState<string | null>(null);
   const watermarkOnRef = useRef(watermarkOn);
   watermarkOnRef.current = watermarkOn;
 
@@ -243,6 +250,9 @@ export function AudioSealPanel({ callId, live }: Props) {
       setStartStats(null);
       setLatestSessionId(0);
       setLastNoteMs(null);
+      setDetections([]);
+      setLastDetectMs(0);
+      setEmbeddedMsg(null);
       return;
     }
 
@@ -259,6 +269,19 @@ export function AudioSealPanel({ callId, live }: Props) {
       }
       if (msg.type === "hello" || msg.type === "toggle") {
         setWatermarkOn(msg.watermarking_enabled);
+        return;
+      }
+      if (msg.type === "detection") {
+        setDetections((prev) => {
+          const next = [...prev, msg];
+          return next.length > MAX_DETECTION_ROWS ? next.slice(-MAX_DETECTION_ROWS) : next;
+        });
+        setLastDetectMs(msg.detect_ms);
+        if (msg.watermarking_enabled && msg.embedded_bits?.length) {
+          setEmbeddedMsg(formatBits(msg.embedded_bits));
+        } else if (!msg.watermarking_enabled) {
+          setEmbeddedMsg(null);
+        }
         return;
       }
       if (msg.type === "stream_begin") {
@@ -369,6 +392,77 @@ export function AudioSealPanel({ callId, live }: Props) {
           <dd>{latestSessionId > 0 ? `#${latestSessionId}` : "—"}</dd>
         </div>
       </dl>
+      <div className="detector-block">
+        <h3>Detector (per TTS block)</h3>
+        <p className="muted detector-idle">
+          Background scan on outbound TTS (runs with watermarking on or off).
+        </p>
+        {detections.length === 0 ? (
+          <p className="muted detector-idle">Waiting for TTS audio…</p>
+        ) : (
+          <>
+            <dl className="stats detector-stats">
+              <div>
+                <dt>Last detect</dt>
+                <dd>{lastDetectMs.toFixed(1)} ms</dd>
+              </div>
+              <div>
+                <dt>{watermarkOn ? "Embedded msg" : "Seal"}</dt>
+                <dd className="bits">{watermarkOn ? embeddedMsg ?? "—" : "OFF"}</dd>
+              </div>
+              <div>
+                <dt>Chunks</dt>
+                <dd>{detections.length}</dd>
+              </div>
+            </dl>
+            <div className="detector-scroll">
+              <table className="detector-table">
+                <thead>
+                  <tr>
+                    <th>Sess</th>
+                    <th>Blk</th>
+                    <th>P(wm)</th>
+                    <th>Detected bits</th>
+                    <th>Match</th>
+                    <th>ms</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...detections].reverse().map((row) => (
+                    <tr
+                      key={`${row.session_id}-${row.block_idx}-${row.ts}`}
+                      className={
+                        row.watermarking_enabled && row.detect_prob >= 0.5
+                          ? row.message_match === true
+                            ? "match-ok"
+                            : row.message_match === false
+                              ? "match-bad"
+                              : "match-warn"
+                          : !row.watermarking_enabled && row.detect_prob >= 0.5
+                            ? "match-bad"
+                            : ""
+                      }
+                    >
+                      <td>{row.session_id}</td>
+                      <td>{row.block_idx}</td>
+                      <td>{(row.detect_prob * 100).toFixed(0)}%</td>
+                      <td className="bits">{formatBits(row.message_bits)}</td>
+                      <td>
+                        {row.message_match === true
+                          ? "✓"
+                          : row.message_match === false
+                            ? "≠"
+                            : "—"}
+                      </td>
+                      <td>{row.detect_ms.toFixed(1)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
       <div className="note-row">
         <input
           type="text"

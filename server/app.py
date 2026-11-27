@@ -25,6 +25,7 @@ from bot import run_bot
 from config import require_keys
 from diagnostics import init_writer, register_call
 from settings_snapshot import capture_settings
+from detector import preload_audioseal_detector
 from watermark import preload_audioseal_generator
 
 
@@ -38,6 +39,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_writer()
     settings = AudioSealSettings.from_env()
     warmed = False
+    await preload_audioseal_detector(settings)
     if settings.enabled:
         logger.info(
             "AudioSeal ON model={} device={} alpha={}",

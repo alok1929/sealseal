@@ -184,6 +184,48 @@ class AudioSealTelemetryHub:
                 except asyncio.QueueFull:
                     pass
 
+    async def publish_detection(
+        self,
+        *,
+        call_id: str | None,
+        session_id: int,
+        block_idx: int,
+        sample_rate: int,
+        watermarking_enabled: bool,
+        detect_prob: float,
+        message_bits: list[int],
+        embedded_bits: list[int] | None,
+        detect_ms: float,
+    ) -> None:
+        if not call_id or not self.has_subscribers(call_id):
+            return
+        match = None
+        if watermarking_enabled and embedded_bits is not None and message_bits:
+            match = embedded_bits == message_bits
+        payload = json.dumps(
+            {
+                "type": "detection",
+                "call_id": call_id,
+                "session_id": session_id,
+                "block_idx": block_idx,
+                "sample_rate": sample_rate,
+                "watermarking_enabled": watermarking_enabled,
+                "detect_prob": round(detect_prob, 4),
+                "message_bits": message_bits,
+                "embedded_bits": embedded_bits,
+                "message_match": match,
+                "detect_ms": round(detect_ms, 3),
+                "t_ms": round(call_t_ms(call_id), 3),
+                "ts": time.time(),
+            }
+        )
+        async with self._lock:
+            for queue in list(self._queues.get(call_id, ())):
+                try:
+                    queue.put_nowait(payload)
+                except asyncio.QueueFull:
+                    pass
+
     async def publish_toggle(self, call_id: str, enabled: bool) -> None:
         payload = json.dumps(
             {

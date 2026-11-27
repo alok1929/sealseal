@@ -17,6 +17,7 @@ def _env_bool(key: str, default: bool) -> bool:
 class AudioSealSettings:
     enabled: bool
     model_card: str
+    detector_model_card: str
     device: str
     alpha: float
 
@@ -25,6 +26,9 @@ class AudioSealSettings:
         return cls(
             enabled=_env_bool("AUDIOSEAL_ENABLED", True),
             model_card=os.environ.get("AUDIOSEAL_MODEL", "audioseal_wm_streaming"),
+            detector_model_card=os.environ.get(
+                "AUDIOSEAL_DETECTOR_MODEL", "audioseal_detector_16bits"
+            ),
             device=os.environ.get("AUDIOSEAL_DEVICE", "cpu"),
             alpha=float(os.environ.get("AUDIOSEAL_ALPHA", "1.0")),
         )
