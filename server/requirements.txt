@@ -1,9 +1,0 @@
-# Minimal Pipecat + AudioSeal lab (Python 3.11+)
-fastapi>=0.115.0
-uvicorn[standard]>=0.32.0
-python-dotenv>=1.0.0
-loguru>=0.7.0
-numpy>=1.26.0
-audioseal>=0.2.0
-pipecat-ai[deepgram,cartesia,openai,silero,websocket]==1.8.1
-# Install CPU torch before pip install -r (see run-server.sh)

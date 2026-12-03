@@ -1,0 +1,11 @@
+# Bank server: registry + AudioSeal writer (Python 3.11+)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-dotenv>=1.0.0
+loguru>=0.7.0
+numpy>=1.26.0
+motor>=3.6.0
+pymongo>=4.10.0
+websockets>=13.0
+audioseal>=0.2.0
+# Install CPU torch before pip install -r

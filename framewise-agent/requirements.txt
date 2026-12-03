@@ -1,0 +1,7 @@
+# Framewise voice agent (Python 3.11+)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-dotenv>=1.0.0
+loguru>=0.7.0
+websockets>=13.0
+pipecat-ai[deepgram,cartesia,openai,silero,websocket]==1.8.1

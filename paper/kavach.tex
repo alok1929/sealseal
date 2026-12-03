@@ -1,0 +1,1087 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------------
+% Packages
+% ---------------------------------------------------------------------------
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{setspace}
+\usepackage{fancyhdr}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,capitalize]{cleveref}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{
+  arrows.meta, calc, positioning, shapes.geometric, shapes.misc,
+  fit, backgrounds, decorations.pathreplacing, patterns
+}
+
+% ---------------------------------------------------------------------------
+% Color legend (shared across figures)
+% ---------------------------------------------------------------------------
+\definecolor{kavachGreen}{HTML}{2F9E44}
+\definecolor{kavachRed}{HTML}{E03131}
+\definecolor{kavachAmber}{HTML}{F59F00}
+\definecolor{kavachBlue}{HTML}{1971C2}
+\definecolor{kavachGray}{HTML}{495057}
+\definecolor{kavachLight}{HTML}{F1F3F5}
+\definecolor{kavachBox}{HTML}{E7F5FF}
+
+\newcommand{\LegendStrip}{%
+\begin{tikzpicture}[x=0.55cm,y=0.4cm,baseline=(current bounding box.center)]
+  \fill[kavachGreen] (0,0) rectangle ++(0.45,0.35);
+  \node[anchor=west,font=\scriptsize] at (0.55,0.17) {certified};
+  \fill[kavachRed] (3.0,0) rectangle ++(0.45,0.35);
+  \node[anchor=west,font=\scriptsize] at (3.55,0.17) {uncertified};
+  \fill[kavachAmber] (6.3,0) rectangle ++(0.45,0.35);
+  \node[anchor=west,font=\scriptsize] at (6.85,0.17) {hidden residual};
+  \fill[kavachBlue] (10.0,0) rectangle ++(0.45,0.35);
+  \node[anchor=west,font=\scriptsize] at (10.55,0.17) {detector score};
+\end{tikzpicture}%
+}
+
+% ---------------------------------------------------------------------------
+% Page style
+% ---------------------------------------------------------------------------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\textit{Kavach}: A Trust Layer for Voice Agents}
+\fancyhead[R]{Framewise}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\title{%
+  \textbf{Kavach}: A Trust Layer for Voice Agents\\
+  on the Telephone Network
+}
+\author{%
+  Vedant$^{*}$ \quad Alok$^{*}$ \quad Kowshik$^{*}$\\[0.4em]
+  \normalsize Framewise \quad (\texttt{framewise.ai})\\[0.3em]
+  \normalsize
+  \texttt{vedant@framewise.ai} \quad
+  \texttt{alok@framewise.ai} \quad
+  \texttt{kowshik@framewise.ai}
+}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent
+Voice agents can now place ordinary phone calls that sound like a person.
+A listener, a telephone company, and a regulator have no reliable way to tell
+whether that call came from a registered agent or from an unregistered one.
+\textbf{Kavach} is a trust layer for this setting.
+A regulator issues a certificate to each registered voice-agent developer.
+The agent must hide that certificate inside the sound of every call it places.
+The telephone company listens for the certificate on the call audio.
+If the certificate is missing, the company files a report.
+The certificate travels in the waveform itself, so it survives the same path
+the speech takes through the network.
+This paper explains the protocol, the technical requirements, the neural
+certificate that makes the protocol enforceable, and the limits that remain
+on a real telephone path.
+\end{abstract}
+
+\vspace{0.3em}
+\noindent\textit{Keywords:}
+voice agents, telephony trust, audio watermarking, AI content provenance,
+regulatory compliance, STIR/SHAKEN.
+
+\vspace{0.6em}
+\noindent\LegendStrip
+
+% ===========================================================================
+\section{Introduction}
+\label{sec:intro}
+% ===========================================================================
+
+Speech synthesis and voice cloning have reached a quality at which a short
+call can pass for a human speaker~\cite{arik2018deep,kim2021glowtts,casanova2022yourtts,wang2023valle,le2023voicebox}.
+That progress has a security cost.
+Deepfake robocalls have already been used to interfere with elections~\cite{murphy2024deepfake}.
+Regulators in the European Union and the United States now treat transparency
+and traceability of AI-generated content as a policy requirement~\cite{eu2024aiact,usa2023eo}.
+For voice agents that place calls on the public telephone network, the
+practical question is sharper: how does a carrier know that a speaking agent
+was authorized to place that call?
+
+Three familiar approaches stop at the wrong layer.
+Passive detectors train a classifier on synthetic versus natural
+speech~\cite{sahidullah2015comparison,muller2022does,liu2023asvspoof,borsos2023audiolm}.
+They chase generator artifacts, and those artifacts shrink as synthesizers
+improve~\cite{le2023voicebox}.
+STIR/SHAKEN authenticates the calling number on the signaling
+path~\cite{rfc8224,rfc8225,stirshaken}.
+It does not inspect the media: a signed number can still deliver an
+unregistered synthetic voice.
+Content credentials such as C2PA attach provenance to a media
+file~\cite{c2pa2024}.
+A phone call is not a file; the credential is stripped when the audio becomes
+a stream of codec frames.
+
+Kavach places the trust signal \emph{inside the sound}.
+A registered agent embeds an imperceptible certificate in every outbound
+utterance.
+A carrier detector reads that certificate from the received waveform and
+reports calls that lack it.
+\Cref{fig:overview} shows the whole idea on one page.
+The rest of this paper develops the protocol
+(\cref{sec:protocol}), the requirements
+(\cref{sec:requirements}), the certificate mechanism
+(\cref{sec:mechanism}), the published evidence and telephony limits
+(\cref{sec:evidence}), and the reporting and security model
+(\cref{sec:reporting}).
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners=3pt, align=center, inner sep=5pt,
+              minimum height=1.2cm, minimum width=2.4cm},
+  arrow/.style={-{Latex}, very thick, kavachGray},
+  lab/.style={font=\small, align=center},
+]
+  % Main row --- wide gaps so labels never collide with boxes
+  \node[box, fill=kavachLight] (caller) at (0,0) {Caller\\(human)};
+  \node[box, fill=kavachBox] (agent) at (3.8,0) {Voice agent\\(registered)};
+  \node[box, fill=kavachLight] (net) at (8.6,0) {Telephone\\network};
+  \node[box, fill=kavachBox] (carrier) at (12.6,0) {Carrier\\checkpoint};
+
+  \draw[arrow] (caller) -- (agent);
+  \draw[arrow, kavachGreen] (agent) -- (net);
+  \draw[arrow] (net) -- (carrier);
+
+  % Two-line label high above the green link (clears boxes and stroke)
+  \node[lab, text=kavachGreen] at (6.2,1.55) {speech +\\certificate};
+
+  % Portal above agent; label left of the vertical arrow
+  \node[box, fill=kavachAmber!20, minimum width=2.4cm] (portal)
+    at (3.8,3.2) {Regulator\\portal};
+  \draw[arrow, kavachAmber] (portal) -- (agent);
+  \node[lab, text=kavachAmber, anchor=east] at (3.15,1.6) {issues id};
+
+  % Residual below the green link only
+  \begin{scope}[shift={(5.3,-1.55)}]
+    \draw[kavachGray, thick] plot[domain=0:1.8, samples=60]
+      (\x,{0.2*sin(720*\x)+0.08*sin(1440*\x)});
+    \draw[kavachAmber, thick] plot[domain=0:1.8, samples=60]
+      (\x,{0.06*sin(720*\x+20)});
+  \end{scope}
+  \node[lab, text=kavachAmber] at (6.2,-2.2) {residual};
+
+  % Outcomes
+  \node[box, fill=kavachGreen!18, text=kavachGreen, minimum width=2.9cm]
+    (pass) at (9.8,-3.6) {Certificate found\\call stands};
+  \node[box, fill=kavachRed!15, text=kavachRed, minimum width=2.9cm]
+    (fail) at (13.8,-3.6) {No certificate\\report filed};
+  \draw[arrow, kavachGreen] (carrier.south) -- ++(0,-0.9) -| (pass.north);
+  \draw[arrow, kavachRed] (carrier.south) -- ++(0,-0.45) -| (fail.north);
+\end{tikzpicture}%
+}
+\caption{%
+  The whole idea: a regulator issues a certificate, the agent hides it in the
+  speech, and the carrier either lets the call stand or files a report.
+  Green marks a certified path; red marks a missing certificate; amber is the
+  quiet residual that carries the certificate.
+}
+\label{fig:overview}
+\end{figure}
+
+% ===========================================================================
+\section{The Kavach protocol}
+\label{sec:protocol}
+% ===========================================================================
+
+Kavach is a three-party protocol.
+Each party has one duty, and the duties close into a loop that a regulator
+can audit.
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=0.35em]
+  \item \textbf{Regulator.}
+    Runs a registration portal.
+    A voice-agent developer registers an agent and receives a certificate
+    identifier.
+    The portal is also the destination for exception reports.
+  \item \textbf{Voice-agent developer.}
+    Embeds the assigned identifier in every outbound utterance before audio
+    is handed to the network.
+    Unregistered agents have no valid identifier and therefore cannot produce
+    a passing certificate.
+  \item \textbf{Telephony player (carrier).}
+    Runs a detector on the call audio.
+    Calls with a valid certificate pass.
+    Calls with no certificate generate an exception report back to the
+    portal.
+\end{enumerate}
+
+\Cref{fig:protocol} draws the same loop.
+\Cref{fig:layers} contrasts Kavach with approaches that stop at classification,
+signaling, or file metadata.
+\Cref{fig:two-calls} shows what the carrier sees on a registered call and on
+an unregistered call: a short utterance is enough.
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  party/.style={draw, rounded corners=3pt, align=center,
+                minimum width=2.4cm, minimum height=1.2cm, fill=kavachBox},
+  lab/.style={font=\small, align=center},
+]
+  \node[party] (portal) at (0,0) {Regulator\\portal};
+  \node[party, fill=kavachGreen!15] (agent) at (4.4,0) {Voice agent};
+  \node[party] (net) at (8.8,0) {Telephone\\network};
+  \node[party, fill=kavachBlue!12] (det) at (13.0,0) {Carrier\\detector};
+  \node[party, fill=kavachRed!12] (rep) at (13.0,-2.8) {Exception\\report};
+
+  \draw[-{Latex}, very thick, kavachAmber] (portal) -- (agent);
+  \node[lab, text=kavachAmber] at (2.2,1.2) {certificate id};
+
+  \draw[-{Latex}, very thick, kavachGreen] (agent) -- (net);
+  \node[lab, text=kavachGreen] at (6.6,1.2) {speech + cert.};
+
+  \draw[-{Latex}, very thick] (net) -- (det);
+
+  \draw[-{Latex}, very thick, kavachRed] (det) -- (rep);
+  \node[lab, text=kavachRed, anchor=west] at (13.55,-1.4) {absent};
+
+  \draw[-{Latex}, very thick, kavachGray]
+    (rep.south) -- ++(0,-0.75) -| (portal.south);
+  \node[lab, text=kavachGray, fill=white, inner sep=2pt] at (6.5,-3.55) {audit};
+\end{tikzpicture}%
+}
+\caption{%
+  Three duties, one loop.
+  The portal issues an identifier; the agent embeds it; the carrier reports
+  calls that have none.
+}
+\label{fig:protocol}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  col/.style={draw, rounded corners=2pt, align=center, minimum width=2.35cm, minimum height=3.5cm, fill=kavachLight},
+]
+  \node[col] (c1) at (0,0) {%
+    \textbf{Passive}\\classifier\\[0.5em]
+    \tikz{\draw[thick] (0,0) rectangle (1.2,0.6); \node[font=\tiny] at (0.6,0.3) {audio file};}\\[0.35em]
+    guesses\\synthetic?\\[0.4em]
+    {\color{kavachRed}stops at the file}
+  };
+  \node[col, right=0.28cm of c1] (c2) {%
+    \textbf{STIR/SHAKEN}\\[0.5em]
+    \tikz{\draw[thick] (0,0.35) -- (1.2,0.35) node[midway, above, font=\tiny] {SIP}; \draw[dashed] (0,0) -- (1.2,0) node[midway, below, font=\tiny] {media};}\\[0.35em]
+    signs the\\number\\[0.4em]
+    {\color{kavachRed}never sees words}
+  };
+  \node[col, right=0.28cm of c2] (c3) {%
+    \textbf{C2PA-style}\\credential\\[0.5em]
+    \tikz{\draw[thick] (0,0) rectangle (1.2,0.5); \node[font=\tiny] at (0.6,0.25) {tag on file};}\\[0.35em]
+    stripped on\\a phone call\\[0.4em]
+    {\color{kavachRed}does not survive}
+  };
+  \node[col, right=0.28cm of c3, fill=kavachGreen!12] (c4) {%
+    \textbf{Kavach}\\[0.5em]
+    \tikz{\draw[kavachGray, thick] plot[domain=0:1.1,samples=40](\x,{0.18*sin(900*\x)});
+          \draw[kavachAmber, thick] plot[domain=0:1.1,samples=40](\x,{0.06*sin(900*\x)});}\\[0.35em]
+    certificate\\inside waveform\\[0.4em]
+    {\color{kavachGreen}survives the call}
+  };
+
+  \foreach \n/\lab in {c1/looks, c2/signaling, c3/file meta, c4/media} {
+    \node[font=\scriptsize\bfseries, above=0.15cm of \n] {\lab};
+  }
+\end{tikzpicture}
+\caption{%
+  Why the alternatives stop at the wrong layer.
+  Only an in-band certificate rides with the speech through the telephone path.
+}
+\label{fig:layers}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  % Registered
+  \node[anchor=west, font=\small\bfseries] at (0,2.4) {Registered call};
+  \draw[kavachGray!40, thick] (0,1.7) -- (12,1.7);
+  \fill[kavachGreen!25] (2.5,1.4) rectangle (5.0,2.0);
+  \draw[kavachBlue, thick] plot[domain=2.5:5.0, samples=40]
+    (\x,{1.55+0.35*(1/(1+exp(-8*(\x-3.0))))*(1/(1+exp(8*(\x-4.5))))});
+  \draw[kavachBlue, thick] (0,1.55) -- (2.5,1.55);
+  \draw[kavachBlue, thick] (5.0,1.55) -- (12,1.55);
+  \node[kavachBlue] at (3.75,2.25) {detector};
+  \node[draw, rounded corners=2pt, fill=kavachGreen!15, text=kavachGreen]
+    at (9.5,2.35) {report empty};
+
+  % Unregistered
+  \node[anchor=west, font=\small\bfseries] at (0,0.55) {Unregistered call};
+  \draw[kavachGray!40, thick] (0,-0.15) -- (12,-0.15);
+  \fill[kavachRed!15] (2.5,-0.45) rectangle (5.0,0.15);
+  \draw[kavachBlue, thick] (0,-0.3) -- (12,-0.3);
+  \node[kavachBlue] at (3.75,0.4) {detector flat};
+  \node[draw, rounded corners=2pt, fill=kavachRed!12, text=kavachRed]
+    at (9.5,0.5) {exception report};
+
+  % Clock
+  \foreach \x/\t in {0/0s, 3/3s, 6/6s, 9/9s, 12/12s} {
+    \draw (\x,-0.9) -- (\x,-1.05);
+    \node[font=\tiny, below] at (\x,-1.05) {\t};
+  }
+  \draw[-{Latex}] (0,-0.9) -- (12.3,-0.9);
+  \node[font=\scriptsize, kavachGray] at (6,-1.45) {time --- a short utterance is enough};
+\end{tikzpicture}
+\caption{%
+  The same conversation, twice.
+  On a registered call the detector rises where the agent speaks; on an
+  unregistered call it stays near zero and an exception report is produced.
+}
+\label{fig:two-calls}
+\end{figure}
+
+% ===========================================================================
+\section{Requirements}
+\label{sec:requirements}
+% ===========================================================================
+
+A certificate that lives inside a phone call must satisfy six constraints.
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=0.35em]
+  \item \textbf{Imperceptibility.}
+    The caller must not hear a change in the speech.
+  \item \textbf{Localization.}
+    The certificate must be readable on each spoken segment, including a
+    short utterance inside a longer call.
+  \item \textbf{Robustness.}
+    Detection must survive resampling, compression, mild filtering, noise,
+    and the other transforms a telephone path applies.
+  \item \textbf{Speed.}
+    A carrier must decide with a single forward pass on a live stream.
+    Sliding-window synchronizers that crawl non-watermarked audio are not
+    acceptable at network scale~\cite{chen2023wavmark,sanroman2024audioseal}.
+  \item \textbf{Attribution.}
+    One detector must recover which registered agent spoke, not only whether
+    a certificate is present.
+  \item \textbf{Conservative false reports.}
+    Carriers see enormous call volume.
+    At a billion calls a day, a false-report rate of $10^{-3}$ produces a
+    million reports; the decision threshold must be set for a far smaller
+    rate~\cite{sanroman2024audioseal}.
+\end{enumerate}
+
+These requirements match the design goals of localized neural audio
+watermarking developed for proactive detection of AI-generated
+speech~\cite{sanroman2024audioseal,juvela2023collaborative,chen2023wavmark,furon2007survey}.
+The next section presents that certificate construction as the technical
+core of Kavach.
+
+% ===========================================================================
+\section{Certificate mechanism}
+\label{sec:mechanism}
+% ===========================================================================
+
+\subsection{Signal model}
+\label{sec:signal}
+
+Let $s \in \mathbb{R}^{T}$ be a speech waveform at $16\,\mathrm{kHz}$.
+A generator $G$ emits an additive residual $\delta = G(s,m)$ of the same
+length, where $m \in \{0,1\}^{b}$ is the certificate identifier.
+With strength $\alpha > 0$, the certified signal is
+\begin{equation}
+  s_{w} \;=\; s + \alpha\,\delta.
+  \label{eq:additive}
+\end{equation}
+The generator does not synthesize speech.
+It only produces $\delta$.
+\Cref{fig:waveform} shows what the caller hears and what the detector reads:
+the residual is drawn larger than life so the reader can see it; the bottom
+row is the sum, and it looks like the speech.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \begin{axis}[
+    width=0.95\textwidth, height=2.0cm,
+    axis lines=left, ticks=none,
+    ymin=-1.2, ymax=1.2, xmin=0, xmax=2.0,
+    title={\scriptsize speech $s$},
+    title style={at={(0.02,0.85)}, anchor=west},
+  ]
+    \addplot[kavachGray, thick, domain=0:2, samples=200]
+      {0.7*sin(deg(2*pi*4*x))*exp(-0.3*(x-1)^2)
+       +0.25*sin(deg(2*pi*18*x))*exp(-0.5*(x-1.1)^2)};
+  \end{axis}
+
+  \begin{axis}[
+    width=0.95\textwidth, height=2.0cm,
+    at={(0,-2.1cm)},
+    axis lines=left, ticks=none,
+    ymin=-1.2, ymax=1.2, xmin=0, xmax=2.0,
+    title={\scriptsize residual $\delta$ (magnified)},
+    title style={at={(0.02,0.85)}, anchor=west, text=kavachAmber},
+  ]
+    \addplot[kavachAmber, thick, domain=0:2, samples=200]
+      {0.55*sin(deg(2*pi*4*x))*exp(-0.3*(x-1)^2)
+       +0.2*sin(deg(2*pi*30*x))*exp(-0.4*(x-1)^2)};
+    \node[font=\scriptsize, kavachAmber, anchor=east] at (axis cs:1.95,0.9)
+      {quiet, follows the speech};
+  \end{axis}
+
+  \begin{axis}[
+    width=0.95\textwidth, height=2.0cm,
+    at={(0,-4.2cm)},
+    axis lines=left, ticks=none,
+    ymin=-1.2, ymax=1.2, xmin=0, xmax=2.0,
+    xlabel={\scriptsize time (s)},
+    title={\scriptsize certified audio $s_w = s + \alpha\delta$ (what the caller hears)},
+    title style={at={(0.02,0.85)}, anchor=west, text=kavachGreen},
+  ]
+    \addplot[kavachGreen, thick, domain=0:2, samples=200]
+      {0.72*sin(deg(2*pi*4*x))*exp(-0.3*(x-1)^2)
+       +0.26*sin(deg(2*pi*18*x))*exp(-0.5*(x-1.1)^2)};
+  \end{axis}
+\end{tikzpicture}
+\caption{%
+  Three aligned rows over about two seconds.
+  The middle row is magnified so the residual is visible; the caller hears
+  the bottom row, which looks like the speech.
+  Schematic illustration of the additive model in~\eqref{eq:additive}, not a
+  measured recording.
+}
+\label{fig:waveform}
+\end{figure}
+
+\subsection{Where the certificate is written and read}
+\label{sec:placement}
+
+In a voice-agent stack the certificate writer sits after text-to-speech and
+before the audio leaves the agent
+(\cref{fig:pipeline}).
+Audio is processed in short blocks so the first words of an utterance are
+already certified.
+On the carrier side the detector needs only the received waveform.
+It does not need the original recording, the text, or access to the agent.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=0.85cm, inner sep=3pt, fill=kavachLight},
+  arrow/.style={-{Latex}, thick},
+]
+  \node[box] (stt) {STT};
+  \node[box, right=0.35cm of stt] (llm) {LLM};
+  \node[box, right=0.35cm of llm] (tts) {TTS};
+  \node[box, right=0.35cm of tts, fill=kavachAmber!25] (wm) {Certificate\\writer};
+  \node[box, right=0.35cm of wm] (net) {Network};
+  \node[box, right=0.55cm of net, fill=kavachBlue!15] (det) {Detector};
+  \node[box, right=0.35cm of det] (score) {Score};
+  \node[box, right=0.35cm of score] (reg) {Registry};
+  \node[box, right=0.35cm of reg, fill=kavachRed!12] (rep) {Report\\or pass};
+
+  \draw[arrow] (stt) -- (llm);
+  \draw[arrow] (llm) -- (tts);
+  \draw[arrow, kavachAmber] (tts) -- (wm);
+  \draw[arrow, kavachGreen] (wm) -- (net);
+  \draw[arrow] (net) -- (det);
+  \draw[arrow, kavachBlue] (det) -- (score);
+  \draw[arrow] (score) -- (reg);
+  \draw[arrow] (reg) -- (rep);
+
+  \draw[decorate, decoration={brace, amplitude=5pt, mirror}, thick, kavachAmber]
+    ([yshift=-4pt]tts.south west) -- ([yshift=-4pt]wm.south east)
+    node[midway, below=6pt, font=\scriptsize, text=kavachAmber, align=center]
+    {after synthesis,\\before audio leaves};
+
+  \node[font=\scriptsize, kavachBlue, align=center, below=0.85cm of det]
+    {does not need the original recording};
+\end{tikzpicture}
+\caption{%
+  Where the certificate is written and where it is read.
+  The writer sits after the voice is synthesized; the carrier detector works
+  from the received waveform alone.
+}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Generator and detector}
+\label{sec:arch}
+
+The architecture follows the localized watermarking construction of
+San~Roman et~al.~\cite{sanroman2024audioseal}, itself built on the convolutional
+encoder--decoder family of EnCodec~\cite{defossez2022encodec}.
+\Cref{fig:arch} states the blocks.
+
+\paragraph{Generator.}
+An encoder opens with a wide one-dimensional convolution, then four residual
+downsampling blocks, then a short LSTM at the bottleneck.
+A message block embeds the certificate bits
+$m \in \{0,1\}^{b}$ into a learned vector
+\begin{equation}
+  e \;=\; \sum_{i=0}^{b-1} E_{2i+m_{i}} \in \mathbb{R}^{h},
+  \label{eq:msg}
+\end{equation}
+where $E \in \mathbb{R}^{2b \times h}$ is a trainable embedding table.
+The vector $e$ is repeated across time and added to the bottleneck activation.
+A mirrored decoder of transposed convolutions emits the residual $\delta$.
+Published models operate at $16\,\mathrm{kHz}$ with a payload of
+$b=16$ bits~\cite{sanroman2024audioseal}.
+
+\paragraph{Detector.}
+A separate encoder, followed by one transposed convolution back to sample
+rate and a linear head, produces for every time step $t$ a presence
+probability $D(s)_{t} \in [0,1]$ and soft values for each of the $b$ payload
+bits.
+A single forward pass yields both detection and attribution.
+That single-pass design is the reason the detector is fast enough for
+carrier-scale streams, in contrast to synchronizer-based methods that slide
+a window across non-watermarked audio~\cite{chen2023wavmark,sanroman2024audioseal}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  blk/.style={draw, rounded corners=2pt, align=center, minimum width=1.55cm, minimum height=0.7cm, fill=kavachLight},
+  arrow/.style={-{Latex}, thick},
+]
+  % Generator
+  \node[font=\small\bfseries] at (0,2.6) {Generator $G$};
+  \node[blk] (gin) at (-4.2,1.5) {$s$\\$16\,\mathrm{kHz}$};
+  \node[blk, right=0.3cm of gin] (enc) {Conv\\stack $\downarrow$};
+  \node[blk, right=0.3cm of enc, fill=kavachAmber!20] (lstm) {LSTM\\bottleneck};
+  \node[blk, above=0.35cm of lstm, fill=kavachAmber!35] (msg) {bits $m$\\($b{=}16$)};
+  \node[blk, right=0.3cm of lstm] (dec) {Conv\\stack $\uparrow$};
+  \node[blk, right=0.3cm of dec, fill=kavachAmber!25] (dout) {$\delta$};
+  \draw[arrow] (gin) -- (enc);
+  \draw[arrow] (enc) -- (lstm);
+  \draw[arrow, kavachAmber] (msg) -- (lstm);
+  \draw[arrow] (lstm) -- (dec);
+  \draw[arrow, kavachAmber] (dec) -- (dout);
+  \node[font=\scriptsize, below=0.15cm of lstm, text=kavachAmber] {$e$ added, repeated in time};
+
+  % Detector
+  \node[font=\small\bfseries] at (0,-0.3) {Detector $D$};
+  \node[blk] (din) at (-4.2,-1.4) {$s$ or $s_w$};
+  \node[blk, right=0.3cm of din, fill=kavachBlue!12] (denc) {Encoder};
+  \node[blk, right=0.3cm of denc, fill=kavachBlue!12] (up) {Upsample\\to samples};
+  \node[blk, right=0.3cm of up, fill=kavachBlue!20] (head1) {presence\\$D_t$};
+  \node[blk, right=0.3cm of head1, fill=kavachBlue!20] (head2) {bits\\$\hat m$};
+  \draw[arrow] (din) -- (denc);
+  \draw[arrow] (denc) -- (up);
+  \draw[arrow, kavachBlue] (up) -- (head1);
+  \draw[arrow, kavachBlue] (up) -- ++(0,-0.9) -| (head2);
+  \node[font=\scriptsize, kavachBlue, below=1.15cm of up]
+    {one forward pass $\rightarrow$ presence + payload};
+\end{tikzpicture}
+\caption{%
+  Generator and detector as labeled blocks.
+  Certificate bits enter at the generator bottleneck; the detector recovers
+  presence and the bit string in one pass.
+}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Training}
+\label{sec:training}
+
+Generator and detector are trained jointly~\cite{sanroman2024audioseal}.
+\Cref{fig:train} summarizes the loop.
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=0.3em]
+  \item Write the residual and form $s_w = s + \alpha\delta$.
+  \item \textbf{Localization masks.}
+    Random windows of $s_w$ are restored to $s$, replaced by silence, or
+    spliced with another clip, so the detector must decide presence at every
+    sample rather than on the whole utterance.
+  \item \textbf{Robustness edits.}
+    Band-pass, high-pass, low-pass, boost, duck, echo, noise, speed change,
+    smoothing, resampling, and compression are applied.
+    Non-differentiable edits use a straight-through
+    estimator~\cite{yin2019ste}.
+  \item Score every sample with the detector.
+\end{enumerate}
+
+\paragraph{Perceptual losses.}
+An $\ell_1$ penalty on $\delta$, a multi-scale Mel spectrogram
+loss~\cite{gritsenko2020mel}, and adversarial critics on multi-scale
+STFT spectrograms keep the residual quiet, following the training recipe of
+EnCodec~\cite{defossez2022encodec}.
+A time--frequency loudness loss, inspired by auditory
+masking~\cite{kirovski2003audio,schnupp2011auditory} and measured with
+ITU-R~BS.1770~\cite{itu2011loudness}, pushes the residual into
+time--frequency tiles where the speech is already loud.
+For band $b$ and window $w$,
+\begin{equation}
+  l_{b}^{w}
+  \;=\;
+  \mathrm{Loudness}(\delta_{b}^{w}) - \mathrm{Loudness}(s_{b}^{w}),
+  \label{eq:loud-diff}
+\end{equation}
+and the loss concentrates on the tiles where the residual is still too loud:
+\begin{equation}
+  \mathcal{L}_{\mathrm{loud}}
+  \;=\;
+  \sum_{b,w}
+  \bigl(\mathrm{softmax}(l)_{b}^{w}\,\cdot\, l_{b}^{w}\bigr).
+  \label{eq:loud}
+\end{equation}
+
+\paragraph{Localization loss.}
+At each sample $t$,
+\begin{equation}
+  \mathcal{L}_{\mathrm{loc}}
+  \;=\;
+  \frac{1}{T}\sum_{t=1}^{T}
+  \mathrm{BCE}\bigl(D(s')_{t},\, y_{t}\bigr),
+  \label{eq:loc}
+\end{equation}
+where $y_{t}=1$ on watermarked samples and $0$ otherwise.
+A decoding loss of the same form is applied to the payload bits, but only on
+samples where the mark is present~\cite{sanroman2024audioseal}.
+
+Gradients of the perceptual and detection terms are balanced by scaling, as
+in~\cite{defossez2022encodec}.
+The published training uses a $4.5\,\mathrm{k}$-hour subset of
+VoxPopuli~\cite{wang2021voxpopuli}, one-second crops at $16\,\mathrm{kHz}$,
+and a $16$-bit payload with bottleneck width $h=32$~\cite{sanroman2024audioseal}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  st/.style={draw, rounded corners=2pt, align=center, minimum width=2.2cm, minimum height=1.5cm, fill=kavachLight},
+  arrow/.style={-{Latex}, thick},
+]
+  \node[st, fill=kavachAmber!20] (w) {1. Write\\residual\\$s{+}\alpha\delta$};
+  \node[st, right=0.45cm of w] (m) {2. Mask /\\splice\\windows};
+  \node[st, right=0.45cm of m] (e) {3. Phone-like\\edit\\(codec, noise,\ldots)};
+  \node[st, right=0.45cm of e, fill=kavachBlue!15] (d) {4. Score\\every\\sample};
+
+  \draw[arrow] (w) -- (m);
+  \draw[arrow] (m) -- (e);
+  \draw[arrow] (e) -- (d);
+
+  \draw[arrow, kavachGreen, thick]
+    (d.north) -- ++(0,0.55) -| node[pos=0.25, above, font=\scriptsize, text=kavachGreen] {make detector sure} (w.north);
+  \draw[arrow, kavachAmber, thick]
+    (d.south) -- ++(0,-0.55) -| node[pos=0.25, below, font=\scriptsize, text=kavachAmber] {keep residual inaudible} (w.south);
+
+  % TF inset
+  \begin{scope}[shift={(10.6,0)}]
+    \draw[thick] (0,0) rectangle (2.2,1.8);
+    \fill[kavachGray!30] (0.2,0.9) rectangle (1.0,1.6);
+    \fill[kavachAmber!50] (0.35,1.0) rectangle (0.85,1.45);
+    \node[font=\tiny, align=center] at (1.1,0.35) {TF tile:\\speech loud,\\residual hides};
+  \end{scope}
+\end{tikzpicture}
+\caption{%
+  How the two networks are trained.
+  Masking forces sample-level presence; edits force robustness; perceptual
+  losses push the residual into loud speech tiles.
+}
+\label{fig:train}
+\end{figure}
+
+\subsection{Reading the certificate}
+\label{sec:reading}
+
+\paragraph{Detection.}
+The call-level score is the mean of the sample probabilities:
+\begin{equation}
+  \hat{p}
+  \;=\;
+  \frac{1}{T}\sum_{t=1}^{T} D(s)_{t}.
+  \label{eq:score}
+\end{equation}
+The call is treated as certified if $\hat{p} \ge \tau$ for a threshold
+$\tau$ chosen to keep the false-report rate extremely small
+(\cref{fig:decision}).
+
+\paragraph{Attribution.}
+On samples where presence exceeds $\tau$, the detector averages the soft bit
+values to obtain $\hat{m}$.
+The registered identifier with the smallest Hamming distance to $\hat{m}$ is
+returned:
+\begin{equation}
+  \hat{\mathrm{id}}
+  \;=\;
+  \arg\min_{m \in \mathcal{R}}
+  d_{\mathrm{H}}(\hat{m},\, m),
+  \label{eq:hamming}
+\end{equation}
+where $\mathcal{R}$ is the set of identifiers currently valid in the portal
+registry.
+
+\paragraph{Payload scale.}
+A $16$-bit payload admits $2^{16}=65{,}536$ identifiers.
+That ceiling is part of the published design~\cite{sanroman2024audioseal}.
+A national registry larger than this number is an issuance problem for the
+portal (allocation, partitioning, or multi-certificate schemes), not a
+requirement that every phone call carry a longer in-band payload.
+Revocation is a registry update: the row is marked invalid
+(\cref{fig:registry}).
+Audio already sent is not rewritten.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  % Timeline
+  \draw[thick, kavachGray!50] (0,1.2) -- (12,1.2);
+  \fill[kavachLight] (0,0.9) rectangle (3.5,1.5);
+  \fill[kavachGreen!25] (3.5,0.9) rectangle (5.2,1.5);
+  \fill[kavachLight] (5.2,0.9) rectangle (12,1.5);
+  \node at (1.75,1.2) {caller / silence};
+  \node[kavachGreen] at (4.35,1.2) {agent};
+  \node at (8.6,1.2) {caller / silence};
+
+  % Sample-level detector
+  \draw[kavachBlue, very thick]
+    (0,0.2) -- (3.5,0.2) -- (3.5,0.7) -- (5.2,0.7) -- (5.2,0.2) -- (12,0.2);
+  \node[kavachBlue, anchor=west] at (0,0.95) {sample-level detector};
+
+  % Sliding window miss
+  \draw[kavachRed, thick, dashed] (2.8,-0.55) rectangle (4.0,0.05);
+  \node[font=\scriptsize, kavachRed, align=left, anchor=west]
+    at (4.2,-0.25) {1\,s sliding window\\misses the edges};
+
+  \foreach \x/\t in {0/0s, 3/3s, 6/6s, 9/9s, 12/12s} {
+    \draw (\x,-1.0) -- (\x,-1.15);
+    \node[font=\tiny, below] at (\x,-1.15) {\t};
+  }
+  \draw[-{Latex}] (0,-1.0) -- (12.3,-1.0);
+\end{tikzpicture}
+\caption{%
+  A short agent span inside a longer call.
+  Sample-level detection lights only that span; a one-second sliding window
+  misses the edges of the word.
+}
+\label{fig:localize}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  % Score axis
+  \draw[-{Latex}, thick] (0,0) -- (10.5,0) node[right] {$\hat p$};
+  \foreach \x/\lab in {0/0, 2.5/0.25, 5/0.5, 7.5/0.75, 10/1} {
+    \draw (\x,0.1) -- (\x,-0.1);
+    \node[below] at (\x,-0.15) {\lab};
+  }
+  % Threshold
+  \draw[kavachGray, thick, dashed] (7.5,-0.8) -- (7.5,2.2);
+  \node[above, font=\scriptsize] at (7.5,2.2) {threshold $\tau$};
+
+  % Three calls
+  \fill[kavachGreen] (9.0,1.4) circle (0.18);
+  \node[right, kavachGreen] at (9.25,1.4) {clearly certified};
+  \fill[kavachRed] (1.2,1.4) circle (0.18);
+  \node[right, kavachRed] at (1.45,1.4) {clearly absent};
+  \fill[kavachAmber] (7.2,0.7) circle (0.18);
+  \node[right, kavachAmber] at (7.45,0.7) {near the line};
+
+  \node[draw, rounded corners=3pt, align=left, fill=kavachLight, inner sep=6pt]
+    at (4.5,-1.8)
+    {At $10^{9}$ calls/day, FPR $=10^{-3}$ $\Rightarrow$ $10^{6}$ reports.\\
+     The threshold is set for a far smaller false-report rate.};
+\end{tikzpicture}
+\caption{%
+  The decision in one picture.
+  Conservative thresholds matter because carrier volume turns a modest
+  false-positive rate into an operational flood.
+}
+\label{fig:decision}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  card/.style={draw, rounded corners=3pt, align=left, inner sep=8pt, fill=kavachBox, minimum width=5.2cm},
+]
+  \node[card] (a) at (0,0) {%
+    \textbf{Portal card}\\[0.3em]
+    Developer: Acme Voice Ltd.\\
+    Agent: support-bot-v3\\
+    Identifier: \texttt{0b1010\,0110\,1111\,0001}\\[0.2em]
+    Capacity note: $2^{16}=65{,}536$ ids
+  };
+  \node[card, fill=kavachAmber!15, right=1.2cm of a] (b) {%
+    \textbf{Into the generator}\\[0.3em]
+    bits $m$ $\rightarrow$ embedding $e$\\
+    repeated across time\\
+    residual $\delta$ carries $m$
+  };
+  \node[card, fill=kavachRed!10, below=1.0cm of a] (c) {%
+    \textbf{Revocation}\\[0.3em]
+    Row marked \textcolor{kavachRed}{INVALID}\\
+    Audio already sent is not rewritten.\\
+    Future detections fail the registry check.
+  };
+  \draw[-{Latex}, thick, kavachAmber] (a) -- (b);
+  \draw[-{Latex}, thick, kavachRed] (a) -- (c);
+\end{tikzpicture}
+\caption{%
+  The registry.
+  Identifiers are issued and revoked at the portal; the in-band payload of
+  sixteen bits is the published capacity of the certificate.
+}
+\label{fig:registry}
+\end{figure}
+
+% ===========================================================================
+\section{Published evidence and telephony limits}
+\label{sec:evidence}
+% ===========================================================================
+
+\subsection{What the literature already shows}
+\label{sec:cited}
+
+The certificate construction used by Kavach is the localized watermarking
+method evaluated by San~Roman et~al.~\cite{sanroman2024audioseal}.
+We cite their published numbers; we do not present them as a Framewise
+telephone trial.
+
+\paragraph{Perceptual quality.}
+Against a strong multi-bit baseline (WavMark)~\cite{chen2023wavmark}, the
+method reports SI-SNR of $26.0\,\mathrm{dB}$ with higher PESQ, STOI, ViSQOL,
+and MUSHRA scores~\cite{rix2001pesq,taal2010stoi,hines2012visqol,itu2014mushra,sanroman2024audioseal}.
+The design optimizes perceptual quality rather than SI-SNR alone: the residual
+is allowed power where the speech already masks it
+(\cref{eq:loud}).
+
+\paragraph{Robustness.}
+On a suite of edits---band-pass, low-pass, boost, duck, echo, pink and white
+noise, speed change, smoothing, resampling, AAC, MP3, and neural
+compression---average detection AUC is reported near $0.97$, above the
+sliding-window baseline~\cite{sanroman2024audioseal}.
+High-pass filtering is the published weak case and must be treated as such
+on a telephone path.
+
+\paragraph{Localization and speed.}
+Sample-level detection achieves IoU near $0.99$ when only one second of a
+longer clip is watermarked, while a one-second synchronizer lags on short
+spans~\cite{sanroman2024audioseal}.
+The detector is reported roughly two orders of magnitude faster than
+brute-force synchronization on the same audio, because it runs once
+(\cref{fig:arch}).
+
+\paragraph{Attribution.}
+With a $16$-bit message, attribution among $10^{3}$ versions remains
+accurate under the same edit suite when detection is gated at a low false
+positive rate~\cite{sanroman2024audioseal}.
+\Cref{fig:evidence} summarizes the cited robustness picture.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar,
+  bar width=6pt,
+  width=0.98\textwidth,
+  height=5.2cm,
+  ymin=0, ymax=1.05,
+  ylabel={AUC (cited)},
+  symbolic x coords={None,Band,High,Low,Boost,Duck,Echo,Pink,White,Fast,Smooth,Resample,AAC,MP3,EnCodec},
+  xtick=data,
+  x tick label style={rotate=40, anchor=east, font=\scriptsize},
+  legend style={at={(0.5,1.18)}, anchor=south, legend columns=2, font=\scriptsize, draw=none},
+  enlarge x limits=0.04,
+  grid=major,
+  major grid style={dotted, gray!40},
+]
+\addplot[fill=kavachGreen!70] coordinates {
+  (None,1.00) (Band,1.00) (High,0.61) (Low,0.99) (Boost,1.00) (Duck,1.00)
+  (Echo,1.00) (Pink,1.00) (White,0.95) (Fast,1.00) (Smooth,1.00)
+  (Resample,1.00) (AAC,1.00) (MP3,1.00) (EnCodec,1.00)
+};
+\addplot[fill=kavachGray!50] coordinates {
+  (None,1.00) (Band,1.00) (High,1.00) (Low,0.50) (Boost,1.00) (Duck,1.00)
+  (Echo,0.98) (Pink,0.93) (White,0.50) (Fast,0.15) (Smooth,0.98)
+  (Resample,1.00) (AAC,1.00) (MP3,0.99) (EnCodec,0.50)
+};
+\legend{Localized watermark (San~Roman et~al., 2024),
+        Sliding-window baseline (WavMark)}
+\end{axis}
+\end{tikzpicture}
+\caption{%
+  Detection AUC under published edits, as reported by
+  San~Roman et~al.~\cite{sanroman2024audioseal} against a sliding-window
+  baseline~\cite{chen2023wavmark}.
+  These are cited results, not a Framewise telephone-network measurement.
+}
+\label{fig:evidence}
+\end{figure}
+
+\subsection{What a phone network still stresses}
+\label{sec:telephony}
+
+A live call does not look like a clean sixteen-kilohertz file.
+\Cref{fig:telephony} places the detector after the transforms a carrier
+actually applies.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.25em]
+  \item \textbf{Codecs.}
+    Narrowband PCM (G.711)~\cite{g711}, AMR~\cite{amr}, and Opus~\cite{rfc6716}
+    reshape the spectrum and quantize the waveform.
+  \item \textbf{Packet loss and concealment.}
+    Lost frames are interpolated; the residual is not guaranteed to survive
+    every concealment strategy.
+  \item \textbf{Band limiting.}
+    Narrowband telephony removes energy above roughly $3.4\,\mathrm{kHz}$ and
+    applies high-pass behaviour at the low end.
+    The published high-pass result is the known weak point of the certificate
+    family~\cite{sanroman2024audioseal}; Kavach does not claim that
+    public-switched telephone paths have already been measured end to end.
+\end{itemize}
+
+A responsible deployment therefore treats telephony as a calibration problem:
+thresholds, optional retransmission of critical agent turns, and
+wideband-preferred routes where the regulator and the carrier can agree on
+them.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=0.9cm, minimum width=1.7cm, fill=kavachLight},
+  arrow/.style={-{Latex}, thick},
+]
+  \node[box, fill=kavachGreen!15] (src) {TTS\\$16\,\mathrm{kHz}$};
+  \node[box, right=0.35cm of src, fill=kavachAmber!20] (wm) {Certificate\\writer};
+  \node[box, right=0.35cm of wm] (rs) {Resample};
+  \node[box, right=0.35cm of rs] (codec) {Codec\\G.711 / AMR\\/ Opus};
+  \node[box, right=0.35cm of codec] (loss) {Packet loss\\+ conceal};
+  \node[box, right=0.35cm of loss, fill=kavachRed!15] (hp) {High-pass\\(weak case)};
+  \node[box, right=0.35cm of hp, fill=kavachBlue!15] (det) {Detector};
+
+  \draw[arrow] (src) -- (wm);
+  \draw[arrow, kavachGreen] (wm) -- (rs);
+  \draw[arrow] (rs) -- (codec);
+  \draw[arrow] (codec) -- (loss);
+  \draw[arrow, kavachRed] (loss) -- (hp);
+  \draw[arrow, kavachBlue] (hp) -- (det);
+
+  \node[font=\scriptsize, kavachRed, below=0.45cm of hp, align=center]
+    {published weak point;\\not claimed solved};
+\end{tikzpicture}
+\caption{%
+  The path a phone call actually takes.
+  The detector sits after resampling, coding, loss, and band limiting; the
+  high-pass stage is marked as the known weak case in the published results.
+}
+\label{fig:telephony}
+\end{figure}
+
+% ===========================================================================
+\section{Reporting and security}
+\label{sec:reporting}
+% ===========================================================================
+
+\subsection{Exception reports}
+
+When $\hat{p} < \tau$, the carrier emits an exception report.
+The report contains:
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2em]
+  \item time of the call;
+  \item calling and called party identifiers as the carrier already knows them;
+  \item the detector score $\hat{p}$;
+  \item the decoded identifier $\hat{m}$, if any soft bits were recovered.
+\end{itemize}
+The report does \emph{not} require the carrier to store the conversation in
+order to test the certificate.
+Detection is a streaming computation on media the carrier already processes
+for the call.
+
+\subsection{Threats}
+
+\paragraph{Removal.}
+An adversary who knows the residual is present can try to filter or
+re-synthesize the speech.
+Robustness training raises the cost of casual removal; it does not make
+removal impossible.
+Security after model release is discussed in the same
+literature~\cite{sanroman2024audioseal}.
+
+\paragraph{Forgery.}
+Embedding an arbitrary identifier requires the generator weights and a
+portal-issued bit string that the registry still accepts.
+A stolen model alone does not grant a valid identifier.
+Revocation at the portal (\cref{fig:registry}) cuts off future use of a
+compromised id without rewriting historical audio.
+
+\paragraph{Open detectors.}
+A public detector enables carriers and third parties to audit at scale.
+It also helps an adversary test removal.
+Kavach treats that trade-off the way the underlying literature
+does~\cite{sanroman2024audioseal}: detection utility for the network is the
+point of the system; secrecy of the detector is not the control that protects
+the registry.
+
+% ===========================================================================
+\section{Related work}
+\label{sec:related}
+% ===========================================================================
+
+Classical audio watermarking embeds marks in time or frequency with
+hand-designed carriers~\cite{lie2006robust,kalantari2009robust,xiang2018robust,su2018robust}.
+Deep watermarking trains a generator and a decoder for multi-bit
+payloads~\cite{tai2019deep,pavlovic2022robust,liu2023dea,ren2023speechmark,qu2023deepsound,chen2023wavmark}.
+Zero-bit and detection-oriented designs argue that reducing the payload to
+the presence question improves
+robustness~\cite{furon2007survey,wu2023traceable,juvela2023collaborative,sanroman2024audioseal}.
+Parallel lines of work watermark text~\cite{kirchenbauer2023watermark} and
+images~\cite{yu2021artificial,fernandez2023stable}.
+Telephony identity frameworks authenticate numbers, not
+media~\cite{rfc8224,stirshaken}.
+Kavach sits at the intersection: a localized, attribution-capable audio
+certificate used as the enforceable signal in a regulator--agent--carrier
+protocol.
+
+% ===========================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ===========================================================================
+
+Kavach is a trust layer for voice agents on the telephone network.
+A regulator issues a certificate.
+An agent hides that certificate in the sound of every call.
+A carrier listens for it and reports calls that have none.
+The three duties form one mechanism because the certificate travels inside
+the waveform---the only place that survives the path from a synthesizer to a
+handset.
+The technical core is a localized neural watermark with sample-level
+detection, a short attribution payload, and a single-pass detector suitable
+for carrier scale.
+Published evidence supports imperceptibility and robustness under a wide edit
+suite; telephone high-pass behaviour remains a known stress.
+The open work is operational: registry design at national scale, threshold
+calibration on live codecs, and the governance loop that turns exception
+reports into enforcement.
+
+\medskip
+\noindent\textit{Correspondence:}
+\texttt{vedant@framewise.ai},
+\texttt{alok@framewise.ai},
+\texttt{kowshik@framewise.ai}.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}
